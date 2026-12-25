@@ -114,6 +114,7 @@ export interface JobResult {
   snippet: string;
   fetchMethod:
     | 'direct_json'
+    | 'phenom_json'
     | 'xml_api'
     | 'rest_v2'
     | 'smartrecruiters'

@@ -342,6 +342,7 @@ interface ServerJobResult {
   snippet: string;
   fetchMethod:
     | 'direct_json'
+    | 'phenom_json'
     | 'xml_api'
     | 'rest_v2'
     | 'smartrecruiters'
@@ -1564,6 +1565,167 @@ async function fetchEyUkSitemap(
   return out;
 }
 
+async function fetchPhenomLive(
+  company: string,
+  host: string,
+  tier: EmployerTier,
+  query: string,
+  location: string,
+  limit = 8
+): Promise<ServerJobResult[]> {
+  const res = await fetch(`https://${host}/widgets`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'User-Agent': BROWSER_UA,
+      Referer: `https://${host}/global/en/search-results`,
+    },
+    body: JSON.stringify({
+      lang: 'en_global',
+      deviceType: 'desktop',
+      country: 'global',
+      pageName: 'search-results',
+      ddoKey: 'refineSearch',
+      sortBy: '',
+      subsearch: '',
+      from: 0,
+      jobs: true,
+      counts: false,
+      all_fields: ['category', 'country', 'state', 'city', 'type'],
+      size: Math.max(limit * 2, 16),
+      clearAll: false,
+      jdsource: 'facets',
+      isSliderEnable: false,
+      pageId: 'page11',
+      siteType: 'external',
+      keywords: query,
+      global: true,
+      selected_fields: { country: ['United Kingdom'] },
+      locationData: {},
+    }),
+    signal: AbortSignal.timeout(9500),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const text = await res.text();
+  if (!text.trim().startsWith('{')) throw new Error('Non-JSON response');
+  const data = JSON.parse(text) as {
+    refineSearch?: { data?: { jobs?: Array<Record<string, unknown>> } };
+  };
+  const companySlug = company.replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const out: ServerJobResult[] = [];
+  for (const j of data.refineSearch?.data?.jobs ?? []) {
+    const title = typeof j.title === 'string' ? stripHtml(j.title) : '';
+    if (!title) continue;
+    const rawLoc =
+      (typeof j.cityStateCountry === 'string' && j.cityStateCountry.trim()) ||
+      (typeof j.location === 'string' && j.location.trim()) ||
+      (typeof j.country === 'string' && j.country.trim()) ||
+      '';
+    if (rawLoc && !isUkLocationText(rawLoc)) continue;
+    const locStr = rawLoc || 'United Kingdom';
+    if (!matchesCity(locStr, location)) continue;
+
+    const jobSeqNo = typeof j.jobSeqNo === 'string' ? j.jobSeqNo : '';
+    const rawApply = typeof j.applyUrl === 'string' ? j.applyUrl.trim() : '';
+    const applyUrl =
+      rawApply.startsWith('https://')
+        ? rawApply.replace(/[?&]utm_[^&]+/g, '').replace(/[?&]$/, '')
+        : jobSeqNo
+        ? `https://${host}/global/en/job/${encodeURIComponent(jobSeqNo)}`
+        : '';
+    if (!applyUrl) continue;
+
+    const postedIso = normalizeDateToIso(
+      typeof j.postedDate === 'string'
+        ? j.postedDate
+        : typeof j.dateCreated === 'string'
+        ? j.dateCreated
+        : undefined
+    );
+    const category = typeof j.category === 'string' ? j.category : '';
+    const jobType = typeof j.type === 'string' ? j.type : '';
+    const teaser = typeof j.descriptionTeaser === 'string' ? stripHtml(j.descriptionTeaser) : '';
+    const idVal = String(j.reqId ?? j.jobId ?? jobSeqNo ?? out.length);
+
+    out.push({
+      id: `ph-${companySlug}-${idVal}`,
+      title,
+      company,
+      tier,
+      location: locStr,
+      ats: 'playwright',
+      applyUrl,
+      postedDate: postedIso || 'Live',
+      postedDateIso: postedIso,
+      snippet: [category, jobType, teaser || `Live Phenom JSON feed on ${host}.`]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 260),
+      fetchMethod: 'phenom_json',
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+async function fetchCognizantUkSitemap(
+  query: string,
+  location: string,
+  limit = 8,
+  forceRefresh = false
+): Promise<ServerJobResult[]> {
+  const locs = await loadSitemapLocs('https://careers.cognizant.com/sitemap.xml', forceRefresh);
+  const ukMap = new Map<string, string>();
+  for (const href of locs) {
+    if (!/\/jobs\//i.test(href)) continue;
+    if (
+      !/(united-kingdom|london|manchester|edinburgh|birmingham|bristol|glasgow|leeds|reading|cambridge|belfast|milton-keynes|liverpool|nottingham|sheffield|cardiff|aberdeen|oxford|southampton|-uk(?:\/|$)|-uk-|-gbr(?:\/|$))/i.test(
+        href
+      )
+    ) {
+      continue;
+    }
+    const idMatch = href.match(/\/jobs\/(\d+)\//);
+    const key = idMatch ? idMatch[1] : href;
+    if (!ukMap.has(key) || href.includes('/global-en/')) {
+      ukMap.set(key, href);
+    }
+  }
+  const out: ServerJobResult[] = [];
+  for (const [id, href] of ukMap.entries()) {
+    const slug = href.replace(/\/$/, '').split('/').pop() || '';
+    const title = slug
+      .replace(/-(united-kingdom|uk|gbr)$/i, '')
+      .replace(/-/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+    const locLabel = /london/i.test(slug)
+      ? 'London, United Kingdom'
+      : /manchester/i.test(slug)
+      ? 'Manchester, United Kingdom'
+      : 'United Kingdom';
+    if (!matchesCity(locLabel, location)) continue;
+    if (!matchesKeyword(title, locLabel, query)) continue;
+
+    out.push({
+      id: `cog-${id}`,
+      title: title || 'Cognizant UK Role',
+      company: 'Cognizant UK',
+      tier: 'fortune500',
+      location: locLabel,
+      ats: 'playwright',
+      applyUrl: href,
+      postedDate: 'Live',
+      snippet: 'Live Cognizant UK listing from XML sitemap (Cloudflare protects direct search API).',
+      fetchMethod: 'xml_sitemap',
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 app.post('/api/search-jobs', async (req: Request, res: Response) => {
   const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
   const location =
@@ -2546,6 +2708,137 @@ app.post('/api/search-jobs', async (req: Request, res: Response) => {
           forceRefresh
         ),
     },
+    // Phenom People JSON APIs (8 live verified with real postedDate)
+    {
+      company: 'NTT DATA UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('NTT DATA UK', 'careers.nttdata.com', 'top_uk', query, location, 8),
+    },
+    {
+      company: 'Thales UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('Thales UK', 'careers.thalesgroup.com', 'top_uk', query, location, 8),
+    },
+    {
+      company: 'DHL UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('DHL UK', 'careers.dhl.com', 'top_uk', query, location, 7),
+    },
+    {
+      company: 'Mastercard UK',
+      tier: 'fortune500',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('Mastercard UK', 'careers.mastercard.com', 'fortune500', query, location, 8),
+    },
+    {
+      company: 'GE Aerospace UK',
+      tier: 'fortune500',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('GE Aerospace UK', 'careers.geaerospace.com', 'fortune500', query, location, 7),
+    },
+    {
+      company: 'ABB UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('ABB UK', 'careers.abb', 'top_uk', query, location, 7),
+    },
+    {
+      company: 'Kuehne+Nagel UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('Kuehne+Nagel UK', 'jobs.kuehne-nagel.com', 'top_uk', query, location, 7),
+    },
+    {
+      company: 'Philips UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () => fetchPhenomLive('Philips UK', 'www.careers.philips.com', 'top_uk', query, location, 6),
+    },
+    // Additional Verified Live UK Employers: Cognizant, Wipro, Atos, ARM, HP Inc, Eurofins (6 live verified)
+    {
+      company: 'Cognizant UK',
+      tier: 'fortune500',
+      ats: 'playwright',
+      run: () => fetchCognizantUkSitemap(query, location, 8, forceRefresh),
+    },
+    {
+      company: 'Wipro UK',
+      tier: 'top_uk',
+      ats: 'successfactors',
+      run: () =>
+        fetchSitemapLive(
+          'Wipro UK',
+          'https://careers.wipro.com/sitemap.xml',
+          'successfactors',
+          'top_uk',
+          query,
+          location,
+          8,
+          ['london', 'greater-london', 'norwich', 'reading', 'manchester', 'birmingham', 'edinburgh', 'glasgow', 'bristol', 'leeds', 'cambridge', 'sheffield', 'oxford', 'cardiff', 'belfast', 'uk', 'united-kingdom'],
+          '-GBR',
+          forceRefresh
+        ),
+    },
+    {
+      company: 'Atos UK',
+      tier: 'top_uk',
+      ats: 'successfactors',
+      run: () =>
+        fetchSitemapLive(
+          'Atos UK',
+          'https://jobs.atos.net/sitemap.xml',
+          'successfactors',
+          'top_uk',
+          query,
+          location,
+          7,
+          ['london', 'birmingham', 'manchester', 'edinburgh', 'glasgow', 'bristol', 'leeds', 'reading', 'liverpool', 'nottingham', 'crewe', 'wolverhampton', 'uk-wide', 'uk', 'united-kingdom'],
+          undefined,
+          forceRefresh
+        ),
+    },
+    {
+      company: 'ARM UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () =>
+        fetchPathCitySitemapLive(
+          'ARM UK',
+          'https://careers.arm.com/sitemap.xml',
+          'playwright',
+          'top_uk',
+          query,
+          location,
+          8,
+          ['cambridge', 'manchester', 'bristol', 'sheffield', 'warwick', 'london', 'united-kingdom'],
+          forceRefresh
+        ),
+    },
+    {
+      company: 'HP Inc UK',
+      tier: 'fortune500',
+      ats: 'playwright',
+      run: () =>
+        fetchPcsxLive(
+          'HP Inc UK',
+          'apply.hp.com',
+          'hp.com',
+          'playwright',
+          'fortune500',
+          query,
+          location,
+          8
+        ),
+    },
+    {
+      company: 'Eurofins UK',
+      tier: 'top_uk',
+      ats: 'playwright',
+      run: () => fetchSmartRecruitersLive('Eurofins UK', 'Eurofins', 'top_uk', query, location, 7),
+    },
   ];
 
   const tasks = allTasks.filter((t) => {
@@ -2583,6 +2876,7 @@ app.post('/api/search-jobs', async (req: Request, res: Response) => {
     'Dexcom UK',
     'Vodafone UK',
     'Ericsson UK',
+    'HP Inc UK',
   ]);
   const workdayTasks = tasks.filter((t) => t.ats === 'workday');
   const eightfoldTasks = tasks.filter((t) => t.ats !== 'workday' && EIGHTFOLD_COMPANIES.has(t.company));
@@ -2774,6 +3068,9 @@ const ENRICH_ALLOWED_HOSTS = new Set([
   'careers.tuigroup.com',
   'careers.ryanair.com',
   'www.jaguarlandrovercareers.com',
+  'careers.wipro.com',
+  'jobs.atos.net',
+  'careers.arm.com',
 ]);
 
 const JOB_DATE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -2893,9 +3190,7 @@ async function startServer() {
   });
 }
 
-export default app;
-
-if (!process.env.VERCEL) startServer().catch((err) => {
+startServer().catch((err) => {
   console.error('Failed to start server:', err);
   process.exit(1);
 });
