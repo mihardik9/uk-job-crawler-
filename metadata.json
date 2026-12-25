@@ -1,0 +1,6 @@
+{
+  "name": "PortalKit — UK Enterprise Job Scraper Workbench",
+  "description": "Manage non-API UK enterprise job boards (Workday, Amazon, Oracle Cloud HCM, SAP SuccessFactors, iCIMS), generate open-source Python scrapers and Ollama normalization pipelines, and test structured job extraction.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
