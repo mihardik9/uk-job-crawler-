@@ -12,10 +12,10 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '1mb' }));
 
-const ai = new GoogleGenAI({
+const ai = process.env.GEMINI_API_KEY ? new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
+}) : null;
 
 const NORMALIZED_JOB_SCHEMA = {
   type: 'object',
@@ -231,7 +231,7 @@ Never fabricate salary figures or visa eligibility.`;
   }
 
   try {
-    const interaction = await ai.interactions.create({
+    const interaction = await ai!.interactions.create({
       model: 'gemini-helium',
       system_instruction:
         'You are a strict UK job-posting data extractor. Return strictly factual JSON grounded only in the provided text. Never fabricate salary figures or sponsorship eligibility. If a role says sponsorship is NOT offered, set visa_sponsorship_mentioned to false.',
@@ -2660,7 +2660,7 @@ app.post('/api/search-jobs', async (req: Request, res: Response) => {
   // Optional Gemini Search Grounding augmentation when explicitly selected
   if (requestedProvider === 'gemini' && process.env.GEMINI_API_KEY) {
     try {
-      const interaction = await ai.interactions.create({
+      const interaction = await ai!.interactions.create({
         model: 'gemini-helium',
         system_instruction:
           'Find real indexed UK job postings strictly from non-API enterprise portals (Workday, Oracle Cloud HCM, SAP SuccessFactors, iCIMS, UK banks). Never include greenhouse.io, lever.co, or workable.com.',
@@ -2893,7 +2893,9 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
+export default app;
+
+if (!process.env.VERCEL) startServer().catch((err) => {
   console.error('Failed to start server:', err);
   process.exit(1);
 });
