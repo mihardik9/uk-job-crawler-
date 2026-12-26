@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { additive,rankJob } from '../../discovery/matching.mjs';
+import { useState,useRef,useEffect } from 'react';
 import {
   Bookmark,
   Download,
@@ -253,6 +254,11 @@ export default function JobSearchView({
     }
   };
 
+  const current=useRef<AbortController|null>(null);
+  const [progress,setProgress]=useState('');
+  const [running,setRunning]=useState(false);
+  const [rankQuery,setRankQuery]=useState(initialSnapshot?.query||'');
+  useEffect(()=>()=>current.current?.abort(),[]);
   const runSearch = async (
     overrideQuery?: string,
     overrideAts?: AtsType | 'all',
@@ -267,6 +273,10 @@ export default function JobSearchView({
       return;
     }
 
+    current.current?.abort();
+    const controller=current.current=new AbortController();
+    const {signal}=controller;
+    setProgress('');setRunning(true);setEnrichingDates(false);
     if (forceRefresh) {
       setRefreshing(true);
     } else {
@@ -278,7 +288,7 @@ export default function JobSearchView({
     }
 
     try {
-      const response = await fetch('/api/search-jobs', {
+      const response = await fetch('/api/search-jobs', {signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -294,7 +304,7 @@ export default function JobSearchView({
       if (!response.ok) {
         throw new Error(payload?.error || 'Job search failed.');
       }
-      const data = payload as SearchJobsResponse;
+      if(signal.aborted)return;const data = payload as SearchJobsResponse;setRankQuery(q);
 
       // Diff against previously seen URLs for this search key so next-day refresh highlights new roles
       const key = makeSearchKey(q, location, selectedAts, selectedTier);
@@ -338,6 +348,24 @@ export default function JobSearchView({
       };
 
       setResults(orderedJobs);
+      void (async()=>{
+        let part:number|null=0, merged=orderedJobs,dups=0,failed=0;
+        while(part!==null&&!signal.aborted){
+          setProgress('Checking additional employers · '+(merged.length-orderedJobs.length)+' added');
+          try{
+            const r=await fetch('/api/discover?'+new URLSearchParams({query:q,location,part:String(part)}),{signal:AbortSignal.any([signal,AbortSignal.timeout(32000)])});
+            if(!r.ok)throw Error();
+            const d=await r.json();if(signal.aborted)return;
+            const extra=d.jobs.filter((j:JobResult)=>(selectedAts==='all'||j.ats===selectedAts)&&(selectedTier==='all'||j.tier===selectedTier));
+            const next=additive(merged,extra);dups+=next.duplicates;failed+=d.failed.length;
+            merged=next.jobs;
+            setResults(curr=>additive(curr,extra).jobs);
+            if(hasBaseline)setNewUrlSet(curr=>new Set([...curr,...extra.map((j:JobResult)=>j.applyUrl.toLowerCase()).filter((u:string)=>!prevUrls.has(u))]));
+            part=d.next;
+          }catch{if(signal.aborted)return;failed++;part=part<5?part+1:null}
+        }
+        if(!signal.aborted){setRunning(false);setProgress('Discovery · '+(merged.length-orderedJobs.length)+' added · '+dups+' duplicates · '+failed+' source or batch errors')}
+      })();
       setNewUrlSet(new Set(discoveredNew));
       setLastRefreshedAt(data.searchedAt);
       setCitations(data.citations);
@@ -356,7 +384,7 @@ export default function JobSearchView({
         .slice(0, 30);
       if (undatedUrls.length > 0) {
         setEnrichingDates(true);
-        fetch('/api/enrich-dates', {
+        fetch('/api/enrich-dates', {signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ urls: undatedUrls }),
@@ -367,7 +395,7 @@ export default function JobSearchView({
               dates?: Record<string, { postedDateIso?: string; closingDate?: string }>;
             } | null) => {
               const dateMap = payload?.dates;
-              if (!dateMap || Object.keys(dateMap).length === 0) return;
+              if (signal.aborted || !dateMap || Object.keys(dateMap).length === 0) return;
               setResults((curr) => {
                 const updated = curr.map((j) => {
                   const found = dateMap[j.applyUrl];
@@ -396,10 +424,12 @@ export default function JobSearchView({
             // Non-blocking background enrichment
           })
           .finally(() => {
-            setEnrichingDates(false);
+            if(!signal.aborted)setEnrichingDates(false);
           });
       }
     } catch (err: unknown) {
+      if(signal.aborted)return;
+      setRunning(false);
       setError(err instanceof Error ? err.message : 'Unable to reach job search endpoint.');
       if (!forceRefresh) {
         setResults([]);
@@ -407,6 +437,7 @@ export default function JobSearchView({
         setMeta(null);
       }
     } finally {
+      if(signal.aborted)return;
       setLoading(false);
       setRefreshing(false);
     }
@@ -440,7 +471,7 @@ export default function JobSearchView({
         return bTime - aTime;
       });
     }
-    return filtered;
+    return activeTab==='saved'?filtered:filtered.map(j=>({j,n:rankJob(j,rankQuery)})).sort((a,b)=>b.n-a.n).map(x=>x.j);
   };
 
   const newOnlyJobs = results.filter((j) => newUrlSet.has(j.applyUrl.toLowerCase()));
@@ -581,6 +612,7 @@ export default function JobSearchView({
             {refreshing ? 'Refreshing...' : 'Refresh'}
           </button>
         </form>
+        <div role="status" className="text-xs mt-2 text-slate-600">{progress} {running&&<button type="button" className="underline ml-2" onClick={()=>{current.current?.abort();setRunning(false);setLoading(false);setRefreshing(false);setEnrichingDates(false);setProgress('Stopped · Results retained')}}>Stop search</button>}</div>
 
         {/* Tier & ATS segmented filters + quick keyword links */}
         <div className="space-y-2.5 pt-1">

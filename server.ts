@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
@@ -3190,7 +3190,18 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
+app.get('/api/discover',async(req,res)=>{
+ const q=String(req.query.query||'').trim(),loc=String(req.query.location||'United Kingdom').trim(),part=Number(req.query.part||0);
+ if(!q||q.length>250||loc.length>150||!Number.isSafeInteger(part)||part<0||part>10000)return res.status(400).json({error:'Invalid search'});
+ try{
+  const {discover}=await import('./discovery/engine.mjs');
+  const result=await discover(q,loc,part);
+  res.setHeader('Cache-Control','public, max-age=300, s-maxage=900, stale-while-revalidate=300');
+  return res.json(result);
+ }catch(e){console.warn('Discovery unavailable',String(e));return res.status(503).json({error:'Discovery is unavailable'})}
+});
+export default app;
+if(!process.env.VERCEL) startServer().catch((err) => {
   console.error('Failed to start server:', err);
   process.exit(1);
 });
