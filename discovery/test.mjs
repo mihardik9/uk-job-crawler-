@@ -44,3 +44,14 @@ test('UK detail boards recover vacancy links and preserve expiry checks',async t
  assert.deepEqual((await search(ab)).map(j=>j.applyUrl),['https://'+ab.host+path]);
  assert.deepEqual((await search(bae)).map(j=>j.applyUrl),[link]);
 });
+
+test('missing structured locations fall back to employer headings without reviving expired listings',async t=>{
+ const b=registry.find(b=>b.company==='AB Agri (ABF)');
+ const path='https://'+b.host+'/vacancies/555/';
+ const body='<h1>Business Analyst</h1> Closing Date: Not Specified All Locations Peterborough All Locations is a required field';
+ t.mock.method(global,'fetch',async u=>new Response('<script type="application/ld+json">'+JSON.stringify({'@type':'JobPosting',validThrough:u.href.endsWith('expired')?'2000-01-01':undefined})+'</script>'+body));
+ const {detail}=await import('./engine.mjs');
+ const signal=AbortSignal.timeout(3000);
+ assert.equal((await detail(b,path+'open',signal)).title,'Business Analyst');
+ assert.equal(await detail(b,path+'expired',signal),undefined);
+});

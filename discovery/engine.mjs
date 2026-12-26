@@ -43,12 +43,14 @@ function job(b,title,location,applyUrl,info={}){
 }
 export async function detail(b,url,signal){
  const html=await read(url,null,signal);
- let hasPosting=false;
+ let blockFallback=false;
  for(const match of html.matchAll(/<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/ig)){
   let root;try{root=JSON.parse(match[1].replace(/[\r\n\t]/g,' '))}catch{continue}
   for(const j of [].concat(root).flatMap(node=>node?.['@graph']||[node])){
    if(![].concat(j?.['@type']).includes('JobPosting'))continue;
-   hasPosting=true;
+   const countries=[].concat(j.jobLocation||[]).flatMap(l=>l?.address||l).map(a=>a?.addressCountry?.name||a?.addressCountry).filter(Boolean);
+   if(iso(j.validThrough)<new Date().toISOString().slice(0,10)||
+      (countries.length&&!countries.some(c=>/^(GBR?|UK|United Kingdom|Great Britain)$/i.test(c))))blockFallback=true;
    const locations=[].concat(j.jobLocation||[],j.applicantLocationRequirements||[]).filter(Boolean).flatMap(l=>l.address||l).filter(Boolean).map(a=>[a.addressLocality,a.addressRegion,a.addressCountry?.name||a.addressCountry,a.name].filter(Boolean).join(', '));
    const place=locations.find(uk);if(!place)continue;
    const sal=j.baseSalary?.value;
@@ -56,16 +58,21 @@ export async function detail(b,url,signal){
    if(row)return row;
   }
  }
- // Only use the employer's vacancy metadata when there is no structured posting.
- if(hasPosting||new URL(url).hostname!==b.host)return;
+ // A structured posting may omit the town. Never override expiry or a foreign country.
+ if(blockFallback||new URL(url).hostname!==b.host)return;
  if(['careers.abagri.com','jobs.barrattcareers.co.uk'].includes(b.host)&&/^\/vacancies\/\d+\//i.test(new URL(url).pathname)){
   const meta=html.match(/<meta\b[^>]*\bproperty=["']og:title["'][^>]*>/i)?.[0];
   const title=clean(meta?.match(/\bcontent=(["'])(.*?)\1/i)?.[2]||html.match(/<title[^>]*>([^<]+)/i)?.[1]);
-  const m=title.match(/^(.+) in (.+?)\s+(?:\|| - )\s*/i);
-  if(!m||/vacancy (?:is |has )?(?:closed|expired)|no longer accepting applications/i.test(clean(html)))return;
-  const place=m[2];
+  const m=title.match(/^(.+) in (.+?)\s+(?:\||-)\s*/i);
+  const heading=clean(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]);
+  const body=clean(html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' '));
+  if(/vacancy (?:is |has )?(?:closed|expired)|no longer accepting applications/i.test(body))return;
+  const role=heading||m?.[1];
+  const place=m?.[2]||body.match(/All Locations\s*:?\s*(.+?)\s+(?:All Locations|Position|Advertising Salary|Type\b)/i)?.[1];
+  if(!role||!place)return;
+  const end=body.slice(body.indexOf(heading||role),body.indexOf(heading||role)+230).match(/Closing Date\s*:?\s*(\d{1,2} [a-z]{3,9} \d{4})/i)?.[1];
   if(!uk(place)&&!/^(?:Peterborough|Cambridgeshire|Stamford|Newport|Chester|Warrington|Leicestershire|Warwick|Preston|York|Northampton|Bury St Edmunds|Lincoln|Nottinghamshire|Chelmsford|Watford|Maidstone|Newcastle upon Tyne)$/i.test(place))return;
-  return job(b,m[1],uk(place)?place:place+', United Kingdom',url);
+  return job(b,role,uk(place)?place:place+', United Kingdom',url,{end});
  }
 }
 export async function page(b,q,state,signal){
@@ -127,7 +134,9 @@ async function walk(b,q,state,signal){
   for(const m of html.matchAll(/<loc[^>]*>([^<]+)<\/loc>|<a\b([^>]*?)href=["']([^"']+)["']([^>]*)>([\s\S]{0,500}?)<\/a>/gi)){
    let u;try{u=new URL(clean(m[1]||m[3]),url)}catch{continue}
    // AB Agri publishes legacy ATS links in the public employer sitemap.
-   if(b.host==='careers.abagri.com'&&u.hostname==='abagriweb.itssystems.co.uk'&&u.pathname.startsWith('/vacancies/'))u.hostname=b.host;
+   if(b.host==='careers.abagri.com'&&u.hostname==='abagriweb.itssystems.co.uk'&&u.pathname.startsWith('/vacancies/')&&/^https?:$/.test(u.protocol)){
+    u.hostname=b.host;u.protocol='https:';
+   }
    if(!valid(u)||u.host!==b.host||seen.has(u.href))continue;
    if(nested||/rel=["']next|aria-label=["']next|^\s*next\b/i.test((m[5]||'')+(m[2]||'')+(m[4]||''))){queue.push(u.href);continue}
    if(!/job|vacanc|offer\/|position|opportunit|career|requisition|apply|opening/i.test(u.pathname+u.search))continue;
