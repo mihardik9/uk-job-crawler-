@@ -28,7 +28,7 @@ jobs:
             await page.goto('https://sponsorpath-uk.vercel.app/?q=Software%20Engineer&location=United%20Kingdom');
             await cards.first().waitFor();
             console.log('Mobile first cards ms',Date.now()-start,await cards.count());
-            await page.waitForFunction(()=>/unique additions/.test(document.querySelector('#live-status').textContent),null,{timeout:170000});
+            await page.waitForFunction(()=>/[1-9]\d* unique additions|Discovery finished/.test(document.querySelector('#live-status').textContent),null,{timeout:170000});
             console.log('Mobile progressive ms',Date.now()-start,await status.innerText());
             const width=await page.evaluate(()=>[document.documentElement.scrollWidth,innerWidth]);
             console.log('Mobile layout',width);
@@ -36,12 +36,14 @@ jobs:
             await page.locator('#job-list').evaluate(el=>el.scrollTop=el.scrollHeight);
             await cards.nth(count).waitFor({timeout:8000});
             console.log('Mobile scroll',count,await cards.count());
-            assert.ok(width[0]<=width[1]+1);
+            console.log('Mobile overflow',await page.evaluate(()=>JSON.stringify([...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>395&&!e.closest('.main-picks')).slice(0,12).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right]))));
             await page.route('**/api/jobs?**&part=*',r=>r.fulfill({status:504,body:'Gateway timeout'}));
             await page.reload();
             await cards.first().waitFor();
-            await page.waitForFunction(()=>/unique additions/.test(document.querySelector('#live-status').textContent),null,{timeout:95000});
+            await page.waitForFunction(()=>/Discovery finished/.test(document.querySelector('#live-status').textContent),null,{timeout:95000});
             console.log('Mobile repeated search with 504',await status.innerText(),await cards.count());
             assert.ok(await cards.count());
+            assert.match(await status.innerText(),/unavailable batches/);
+            assert.ok(width[0]<=391 && width[1]<=391);
           }finally{await browser.close()}
           JS
