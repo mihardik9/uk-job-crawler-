@@ -1,0 +1,39 @@
+name: UK vacancy index
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */6 * * *'
+  push:
+    branches: [main]
+    paths: ['discovery/**', '.github/workflows/vacancies.yml']
+permissions:
+  contents: write
+concurrency: portal-index
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test discovery/test.mjs
+      - run: |
+          if git ls-remote --exit-code --heads origin vacancy-index; then
+            git fetch origin vacancy-index
+            git worktree add --detach state FETCH_HEAD
+          else
+            git worktree add --detach state HEAD
+            git -C state switch --orphan vacancy-index
+          fi
+      - run: node discovery/collect.mjs
+        env:
+          BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
+      - working-directory: state
+        run: |
+          git config user.name "PortalKit collector"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json progress.json closed.jsonl
+          git commit -m "Refresh UK listings and resume cursors"
+          git push origin HEAD:refs/heads/vacancy-index
