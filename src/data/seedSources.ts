@@ -1,3 +1,4 @@
+import registry from '../../discovery/registry.mjs';
 import { AtsType, EmployerSource, EmployerTier, SourceStatus } from '../types';
 
 export const ATS_LABELS: Record<AtsType, string> = {
@@ -35,7 +36,26 @@ export const EXCLUDED_PLATFORMS = [
   { name: 'Workable', domains: ['workable.com', 'apply.workable.com'] },
 ];
 
+// Display the same additional feeds used by the live search and scheduled index.
+export const ADDITIONAL_SOURCES: EmployerSource[] = registry.filter(b => b.additional).map((b): EmployerSource => {
+  const origin = 'https://' + b.host;
+  const path = b.kind === 'workday' ? '/en-US/' + b.site :
+    b.kind === 'oracle' ? '/hcmUI/CandidateExperience/en/sites/' + b.site + '/jobs' :
+    b.kind === 'eightfold' ? '/careers' : b.site;
+  const ats = b.kind === 'workday' ? AtsType.WORKDAY : b.kind === 'oracle' ? AtsType.ORACLE :
+    b.kind === 'icims' ? AtsType.ICIMS : b.kind === 'sitemap' ? AtsType.SUCCESSFACTORS : AtsType.PLAYWRIGHT;
+  return {
+    id: 'additional-' + b.host + '-' + encodeURIComponent(b.site),
+    company: b.company, tier: 'top_uk', sector: 'UK employers', ats,
+    careersUrl: origin + path, endpointHost: b.host, tenantOrSite: b.site,
+    ukFilterValue: 'United Kingdom', rateLimitRps: 1, scheduleHours: 6, enabled: true,
+    status: SourceStatus.READY, updatedAt: '2026-12-26T00:00:00Z',
+    notes: 'Additional employer feed checked during discovery and scheduled indexing. Availability varies by portal.',
+  };
+});
+
 export const INITIAL_SOURCES: EmployerSource[] = [
+  ...ADDITIONAL_SOURCES,
   // Fortune 500 employers operating in the UK (10 live verified)
   {
     id: 'src-amazon-uk',

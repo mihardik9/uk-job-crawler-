@@ -18,3 +18,29 @@ test('UK pages, repeat detection, cancellation and failure',async()=>{
  await assert.rejects(page(b,'other',{},AbortSignal.abort()));
  global.fetch=async()=>new Response('',{status:404});await assert.rejects(page(b,'missing',{},sig));
 });
+import registry from './registry.mjs';
+test('additional employer feeds have unique board identities',()=>{
+ const extra=registry.filter(b=>b.additional);
+ assert.equal(new Set(extra.map(b=>b.host+'|'+b.site)).size,118);
+ assert.equal(extra.length,118);
+});
+test('UK detail boards recover vacancy links and preserve expiry checks',async t=>{
+ const ab=registry.find(b=>b.company==='AB Agri (ABF)');
+ const bae=registry.find(b=>b.company==='BAE Systems');
+ const sig=AbortSignal.timeout(9000);
+ const xml=(...urls)=>urls.map(u=>'<url><loc>'+u+'</loc></url>').join('');
+ const path='/vacancies/123/data-analyst.html';
+ const legacy='https://abagriweb.itssystems.co.uk'+path;
+ const link='https://'+bae.host+'/job/senior-lifecycle-data-analyst-001';
+ const posting=end=>'<script type="application/ld+json">[{"@graph":[{"@type":"JobPosting","description":"Data\nanalysis","title":"Senior Lifecycle Data Analyst","validThrough":"'+end+'","jobLocation":{"address":{"addressCountry":"GB","addressLocality":"Portsmouth"}}}]}]</script>';
+ const pages=new Map([
+  ['https://'+ab.host+ab.site,xml(legacy,legacy,'https://invalid.example'+path)],
+  ['https://'+ab.host+path,'<meta property="og:title" content="Data Analyst in Peterborough | AB Agri">'],
+  ['https://'+bae.host+bae.site,xml(link,link+'2')],
+  [link,posting('2099-12-31')],[link+'2',posting('2020-01-01')]
+ ]);
+ t.mock.method(global,'fetch',async u=>new Response(pages.get(u.href),{status:pages.has(u.href)?200:404}));
+ const search=async b=>select((await page(b,'data analyst',{},sig)).rows,'data analyst','United Kingdom');
+ assert.deepEqual((await search(ab)).map(j=>j.applyUrl),['https://'+ab.host+path]);
+ assert.deepEqual((await search(bae)).map(j=>j.applyUrl),[link]);
+});

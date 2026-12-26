@@ -43,16 +43,29 @@ function job(b,title,location,applyUrl,info={}){
 }
 export async function detail(b,url,signal){
  const html=await read(url,null,signal);
+ let hasPosting=false;
  for(const match of html.matchAll(/<script\b[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/ig)){
-  let root;try{root=JSON.parse(match[1])}catch{continue}
-  for(const j of [].concat(root?.['@graph']||root)){
+  let root;try{root=JSON.parse(match[1].replace(/[\r\n\t]/g,' '))}catch{continue}
+  for(const j of [].concat(root).flatMap(node=>node?.['@graph']||[node])){
    if(![].concat(j?.['@type']).includes('JobPosting'))continue;
-   const locations=[].concat(j.jobLocation||[],j.applicantLocationRequirements||[]).map(l=>l.address||l).map(a=>[a.addressLocality,a.addressRegion,a.addressCountry?.name||a.addressCountry,a.name].filter(Boolean).join(', '));
+   hasPosting=true;
+   const locations=[].concat(j.jobLocation||[],j.applicantLocationRequirements||[]).filter(Boolean).flatMap(l=>l.address||l).filter(Boolean).map(a=>[a.addressLocality,a.addressRegion,a.addressCountry?.name||a.addressCountry,a.name].filter(Boolean).join(', '));
    const place=locations.find(uk);if(!place)continue;
    const sal=j.baseSalary?.value;
    const row=job({...b,company:clean(j.hiringOrganization?.name)||b.company},j.title,place+(j.jobLocationType==='TELECOMMUTE'?' · Remote':''),url,{id:j.identifier?.value,text:j.description,date:j.datePosted,end:j.validThrough,salary:sal?[j.baseSalary.currency,sal.minValue||sal.value||Number(sal)||'',sal.maxValue,sal.unitText].filter(Boolean).join(' '):''});
    if(row)return row;
   }
+ }
+ // Only use the employer's vacancy metadata when there is no structured posting.
+ if(hasPosting||new URL(url).hostname!==b.host)return;
+ if(['careers.abagri.com','jobs.barrattcareers.co.uk'].includes(b.host)&&/^\/vacancies\/\d+\//i.test(new URL(url).pathname)){
+  const meta=html.match(/<meta\b[^>]*\bproperty=["']og:title["'][^>]*>/i)?.[0];
+  const title=clean(meta?.match(/\bcontent=(["'])(.*?)\1/i)?.[2]||html.match(/<title[^>]*>([^<]+)/i)?.[1]);
+  const m=title.match(/^(.+) in (.+?)\s+(?:\|| - )\s*/i);
+  if(!m||/vacancy (?:is |has )?(?:closed|expired)|no longer accepting applications/i.test(clean(html)))return;
+  const place=m[2];
+  if(!uk(place)&&!/^(?:Peterborough|Cambridgeshire|Stamford|Newport|Chester|Warrington|Leicestershire|Warwick|Preston|York|Northampton|Bury St Edmunds|Lincoln|Nottinghamshire|Chelmsford|Watford|Maidstone|Newcastle upon Tyne)$/i.test(place))return;
+  return job(b,m[1],uk(place)?place:place+', United Kingdom',url);
  }
 }
 export async function page(b,q,state,signal){
@@ -113,9 +126,11 @@ async function walk(b,q,state,signal){
   const nested=/<sitemapindex/i.test(html);
   for(const m of html.matchAll(/<loc[^>]*>([^<]+)<\/loc>|<a\b([^>]*?)href=["']([^"']+)["']([^>]*)>([\s\S]{0,500}?)<\/a>/gi)){
    let u;try{u=new URL(clean(m[1]||m[3]),url)}catch{continue}
+   // AB Agri publishes legacy ATS links in the public employer sitemap.
+   if(b.host==='careers.abagri.com'&&u.hostname==='abagriweb.itssystems.co.uk'&&u.pathname.startsWith('/vacancies/'))u.hostname=b.host;
    if(!valid(u)||u.host!==b.host||seen.has(u.href))continue;
    if(nested||/rel=["']next|aria-label=["']next|^\s*next\b/i.test((m[5]||'')+(m[2]||'')+(m[4]||''))){queue.push(u.href);continue}
-   if(!/job|vacanc|position|opportunit|career|requisition|apply|opening/i.test(u.pathname+u.search))continue;
+   if(!/job|vacanc|offer\/|position|opportunit|career|requisition|apply|opening/i.test(u.pathname+u.search))continue;
    let hint;try{hint=decodeURI(u.pathname).replace(/[-_/]/g,' ')+' '+clean(m[5])}catch{continue}
    if(q&&!relevant({title:hint},q)&&!/\d{4,}/.test(hint.split(' ').at(-1)))continue;
    if(q&&!relevant({title:hint},q)&&/[a-z]{4,} [a-z]{4,} [a-z]{4,}/i.test(hint))continue;
@@ -191,6 +206,9 @@ async function batch(q,loc,part){
   rows.push(...select(index.jobs||[],q,loc));
   if(process.env.BRAVE_SEARCH_API_KEY)try{const result=await boolean(q,signal);rows.push(...result.rows)}catch{failed.push('Boolean provider')}
  }
+ // Give detail-only boards a chance to finish alongside the faster JSON feeds.
+ const priority=b=>['careers.abagri.com','jobsearch.baesystems.com','jobs.barrattcareers.co.uk','careers.jdplc.com'].includes(b.host)?0:1;
+ chunk.sort((a,b)=>priority(a)-priority(b));
  await pool(chunk,6,async b=>{
   let state={},n=0;
   try{

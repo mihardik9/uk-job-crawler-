@@ -11,7 +11,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { ATS_LABELS, TIER_LABELS } from '../data/seedSources';
+import { ADDITIONAL_SOURCES, ATS_LABELS, TIER_LABELS } from '../data/seedSources';
 import {
   AiProvider,
   AtsType,
@@ -31,18 +31,18 @@ interface JobSearchViewProps {
 
 const ATS_SEARCH_FILTERS: Array<{ value: AtsType | 'all'; label: string }> = [
   { value: 'all', label: 'All Non-API' },
-  { value: AtsType.WORKDAY, label: 'Workday (16)' },
-  { value: AtsType.ORACLE, label: 'Oracle HCM (5)' },
-  { value: AtsType.PLAYWRIGHT, label: 'Alt Portals (41)' },
+  { value: AtsType.WORKDAY, label: 'Workday' },
+  { value: AtsType.ORACLE, label: 'Oracle HCM' },
+  { value: AtsType.PLAYWRIGHT, label: 'Alt Portals' },
   { value: AtsType.AMAZON, label: 'Amazon (3)' },
-  { value: AtsType.SUCCESSFACTORS, label: 'SuccessFactors (21)' },
+  { value: AtsType.SUCCESSFACTORS, label: 'SuccessFactors' },
   { value: AtsType.ICIMS, label: 'iCIMS' },
 ];
 
 const TIER_SEARCH_FILTERS: Array<{ value: EmployerTier | 'all'; label: string }> = [
-  { value: 'all', label: 'All Employers (86)' },
+  { value: 'all', label: `All Employers (${86 + ADDITIONAL_SOURCES.length} feeds)` },
   { value: 'fortune500', label: 'Fortune 500 (32)' },
-  { value: 'top_uk', label: 'Top UK Non-F500 (54)' },
+  { value: 'top_uk', label: `Top UK Non-F500 (${54 + ADDITIONAL_SOURCES.length} feeds)` },
 ];
 
 const SEEN_HISTORY_KEY = 'portalkit_uk_seen_urls_v1';
@@ -534,7 +534,7 @@ export default function JobSearchView({
           <div>
             <h2 className="text-base font-semibold text-[#111827]">Find Live UK Enterprise Jobs</h2>
             <p className="mt-1 text-sm text-[#526071]">
-              Queries 86 live non-API UK enterprise feeds — Workday JSON (16), SuccessFactors XML Sitemaps (21 incl. EY, Wipro &amp; Atos), SmartRecruiters JSON (13 incl. Eurofins), Eightfold PCSX / GraphQL (10 incl. Microsoft, HP &amp; banks), Phenom JSON API (8 incl. NTT DATA, Thales, DHL &amp; Mastercard), Oracle Cloud HCM REST (5), Enterprise XML Sitemaps (5: Barclays, BDO, Ryanair, ARM &amp; Cognizant), Amazon Jobs JSON (3), Official XML / RSS APIs (3: Google, NHS &amp; JLR), Avature SSR HTML (Deloitte), and Netflix REST v2. Excludes Greenhouse, Lever, and Workable.
+              Searches 86 UK feeds first, then checks {ADDITIONAL_SOURCES.length} additional employer feeds in the background. Results appear as each batch finishes.
             </p>
           </div>
           <div className="flex items-center gap-0.5 p-1 bg-[#EAECEF] rounded-lg shrink-0 self-start">
@@ -872,7 +872,7 @@ export default function JobSearchView({
                 ? 'Click Refresh tomorrow (or anytime) to bypass cached sitemaps and surface newly added roles here automatically.'
                 : meta
                 ? 'Try broadening your keyword, choosing United Kingdom as the location, or switching ATS filter to All Non-API.'
-                : 'Enter a role and UK city above, then click Search Jobs to pull live postings across 86 non-API UK enterprise feeds.'}
+                : 'Enter a role and UK city above, then click Search Jobs to pull live postings from UK employers.'}
             </p>
           </div>
         ) : (
