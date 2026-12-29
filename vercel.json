@@ -1,12 +1,12 @@
 {
   "framework": "vite",
   "functions": {
-    "api/*.ts": {
-      "maxDuration": 120
-    },
     "api/uk-boards.ts": {
       "maxDuration": 100,
       "includeFiles": "node_modules/@sparticuz/chromium/bin/**"
+    },
+    "api/*.ts": {
+      "maxDuration": 120
     }
   }
 }
