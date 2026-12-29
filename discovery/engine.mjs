@@ -1,3 +1,36 @@
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+
+// Isolated branch preview only. Unavailable or outdated snapshots contribute nothing.
+export function appendBoardPreview(base,feed,q,loc,now=Date.now()){
+ const age=now-Date.parse(feed?.time);
+ if(!Number.isFinite(age)||age<0||age>86400000||!Array.isArray(feed.jobs))return base;
+ const today=new Date(now).toISOString().slice(0,10);
+ const incoming=select(feed.jobs,q,loc).filter(j=>j.postedDateIso<=today&&(!j.closingDate||j.closingDate>=today));
+ const ids=new Set(),urls=new Set(),extra=[];
+ function remember(j){
+  const url=new URL(j.applyUrl);
+  const bt=url.hostname==='jobs.bt.com';
+  const ng=url.hostname==='jobs.dayforcehcm.com'&&url.pathname.toLowerCase().includes('/ngbailey/');
+  if(!bt&&!ng)return false;
+  const key=bt?'bt:':'ng:';
+  const post=url.pathname.match(bt?/\/(\d+)-en_GB\/?$/i:/\/jobs\/(\d+)\/?$/i)?.[1];
+  const link=post?key+post:url.origin+url.pathname;
+  const duplicate=urls.has(link)||(j.reqId&&ids.has(key+j.reqId));
+  urls.add(link);if(j.reqId)ids.add(key+j.reqId);
+  return !duplicate;
+ }
+ for(const j of base)try{remember(j)}catch{}
+ for(const j of incoming)if(remember(j))extra.push(j);
+ return base.concat(extra);
+}
+function previewRows(base,q,loc){
+ if(process.env.VERCEL_ENV!=='preview'||process.env.VERCEL_GIT_COMMIT_REF!=='preview/uk-board-audit')return base;
+ try{
+  const feed=JSON.parse(readFileSync(join(process.cwd(),'discovery','preview-boards.json'),'utf8'));
+  return appendBoardPreview(base,feed,q,loc);
+ }catch{return base}
+}
 import registry from './registry.mjs';
 import {additive,relevant,identity} from './matching.mjs';
 import {createHash} from 'node:crypto';
@@ -231,6 +264,7 @@ async function batch(q,loc,part){
   if(state)pending.push(b.company);
  });
  const selected=select(rows,q,loc);
- const {jobs,duplicates}=additive([],selected);
- return {jobs,raw:selected.length,duplicates,failed,sources,pending,booleanEnabled:!!process.env.BRAVE_SEARCH_API_KEY,indexed:index.updated||null,next:(part+1)*width<all.length?part+1:null};
+ const {jobs:base,duplicates}=additive([],selected);
+ const jobs=part===0?previewRows(base,q,loc):base;
+ return {jobs,raw:selected.length+jobs.length-base.length,duplicates,failed,sources,pending,booleanEnabled:!!process.env.BRAVE_SEARCH_API_KEY,indexed:index.updated||null,next:(part+1)*width<all.length?part+1:null};
 }

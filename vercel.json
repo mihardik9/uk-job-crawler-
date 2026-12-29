@@ -2,7 +2,9 @@
   "framework": "vite",
   "functions": {
     "api/*.ts": {
-      "maxDuration": 120
+      "maxDuration": 120,
+      "includeFiles": "discovery/preview-*.json"
     }
-  }
+  },
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV:$VERCEL_GIT_COMMIT_REF\" = preview:preview/uk-board-audit ]; then npm i --prefix /tmp/board-run --ignore-scripts --no-audit playwright-core@1.53.2 @sparticuz/chromium@133.0.0 && node scripts/board-audit.mjs; fi"
 }
