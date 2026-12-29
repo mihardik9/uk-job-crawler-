@@ -6,5 +6,5 @@
       "includeFiles": "discovery/preview-*.json"
     }
   },
-  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = preview ] && [ \"$VERCEL_GIT_COMMIT_REF\" = preview/uk-board-audit ] && echo \"$VERCEL_GIT_COMMIT_MESSAGE\" | grep -q \"^Audit UK boards:\"; then npm install --prefix /tmp/board-run --ignore-scripts --no-audit --no-fund playwright-core@1.53.2 @sparticuz/chromium@133.0.0 && node scripts/board-audit.mjs; fi"
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV:$VERCEL_GIT_COMMIT_REF\" = preview:preview/uk-board-audit ]; then npm i --prefix /tmp/board-run --ignore-scripts --no-audit playwright-core@1.53.2 @sparticuz/chromium@133.0.0 && node scripts/board-audit.mjs; fi"
 }
