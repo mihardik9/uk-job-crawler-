@@ -1,12 +1,12 @@
 import chromium from '@sparticuz/chromium';
-import {chromium as playwright, type Browser} from 'playwright-core';
+import {chromium as playwright, type BrowserContext} from 'playwright-core';
 
 const roles=['Software Engineer','Data Analyst','DevOps Engineer','Data Engineer'];
 const bt='https://jobs.bt.com/BTGroup/',ng='https://jobs.dayforcehcm.com/en-GB/ngbailey/EngCareersSite';
 const valid=(url:string,isBT:boolean)=>isBT?/^https:\/\/jobs\.bt\.com\/BTGroup\/job\/[^/?#]+\/(\d+)-en_GB\/?$/.exec(url):/^https:\/\/jobs\.dayforcehcm\.com\/en-GB\/ngbailey\/EngCareersSite\/jobs\/(\d+)$/.exec(url);
-async function collect(browser:Browser,isBT:boolean){
+async function collect(browser:BrowserContext,isBT:boolean){
  const report:{lists:any[]}={lists:[]};
- const t=await browser.newPage({locale:'en-GB'});
+ const t=await browser.newPage();
  t.setDefaultTimeout(10000);
  const seen=new Map();
  const employer=isBT?'BT Group':'NG Bailey';
@@ -49,12 +49,14 @@ async function collect(browser:Browser,isBT:boolean){
 async function scan(){
  const browser=await playwright.launch({
   executablePath:await chromium.executablePath(),headless:true,
-  args:chromium.args.filter(x=>!['--single-process','--no-zygote'].includes(x)),
+  args:[...chromium.args,'--disable-gpu','--disable-dev-shm-usage'],
   env:{PATH:process.env.PATH||'',LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH||'',HOME:'/tmp'}
  });
  const timer=setTimeout(()=>void browser.close().catch(()=>{}),67000);
  try{
-  const results=await Promise.allSettled([collect(browser,true),collect(browser,false)]);
+  const context=await browser.newContext({locale:'en-GB',serviceWorkers:'block'});
+  await context.route('**/*', route=>['font','image','media'].includes(route.request().resourceType())?route.abort():route.continue());
+  const results=await Promise.allSettled([collect(context,true),collect(context,false)]);
   if(process.env.VERCEL_ENV==='preview'&&results.every(x=>x.status==='rejected'))throw results[0].reason;
   const [bt,ng]=results.map(x=>x.status==='fulfilled'?x.value:{pages:[],links:[]});
   return {checkedAt:new Date().toISOString(),bt,ng};
