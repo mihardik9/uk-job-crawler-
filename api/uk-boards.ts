@@ -38,7 +38,7 @@ async function collect(browser:BrowserContext,isBT:boolean){
     await next.click();
     await t.waitForFunction(([s,old])=>{const a=document.querySelector<HTMLAnchorElement>(s);return a&&a.href!==old},[selector,links[0][0]]);
    }
-  }catch(e){row.error=process.env.VERCEL_ENV==='preview'?String(e).split('\n')[0].slice(0,170):'Board incomplete'}
+  }catch(e){row.error=process.env.VERCEL_ENV==='preview'?String(e).split('\n').filter((l,i)=>i===0||l.includes('[err]')).slice(-5).map(l=>l.slice(0,190)):'Board incomplete';if(t.isClosed())break}
  }
  await t.close();
 
@@ -50,7 +50,7 @@ async function scan(){
  const browser=await playwright.launch({
   executablePath:await chromium.executablePath(),headless:true,
   args:[...chromium.args,'--disable-gpu','--disable-dev-shm-usage'],
-  env:{PATH:process.env.PATH||'',LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH||'',HOME:'/tmp'}
+  env:{PATH:process.env.PATH||'',LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH||'',FONTCONFIG_PATH:process.env.FONTCONFIG_PATH||'/tmp/fonts',HOME:'/tmp',TMPDIR:'/tmp',LANG:'en_US.UTF-8'}
  });
  const timer=setTimeout(()=>void browser.close().catch(()=>{}),67000);
  try{
