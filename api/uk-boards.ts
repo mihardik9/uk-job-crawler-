@@ -54,6 +54,7 @@ async function scan(){
  const timer=setTimeout(()=>void browser.close().catch(()=>{}),67000);
  try{
   const results=await Promise.allSettled([collect(browser,true),collect(browser,false)]);
+  if(process.env.VERCEL_ENV==='preview'&&results.every(x=>x.status==='rejected'))throw results[0].reason;
   const [bt,ng]=results.map(x=>x.status==='fulfilled'?x.value:{pages:[],links:[]});
   return {checkedAt:new Date().toISOString(),bt,ng};
  }finally{clearTimeout(timer);await browser.close().catch(()=>{})}
@@ -76,6 +77,6 @@ export default async function handler(req:any,res:any){
    res.setHeader('Cache-Control','public, max-age=60, s-maxage='+ttl);
    return res.json(data);
   }
- }catch(e){console.error('UK board scan failed',e instanceof Error?e.message.split('\n')[0]:'unknown')}
+ }catch(e){const message=String(e instanceof Error?e.message:e);console.error('UK board scan failed',message.split('\n')[0]);if(process.env.VERCEL_ENV==='preview')return res.status(503).json({error:message.split('\n').filter((l,i)=>i===0||l.includes('[err]')).slice(0,4).map(l=>l.slice(0,210))})}
  return res.status(503).json({error:'Boards unavailable'});
 }
