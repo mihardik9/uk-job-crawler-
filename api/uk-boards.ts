@@ -15,7 +15,8 @@ async function collect(browser:Browser,isBT:boolean){
   const row:any={employer,query,pages:0,links:0};
   report.lists.push(row);
   try{
-   await t.goto(isBT?bt+'search/?q='+encodeURIComponent(query):ng,{waitUntil:'domcontentloaded',timeout:22000});
+   const pageResponse=await t.goto(isBT?bt+'search/?q='+encodeURIComponent(query):ng,{waitUntil:'domcontentloaded',timeout:22000});
+   if(!pageResponse?.ok())throw Error('HTTP '+pageResponse?.status());
    await t.locator(selector).first().waitFor({state:'attached'});
    const reject=t.getByRole('button',{name:'Reject',exact:true});
    if(await reject.isVisible())await reject.click();
@@ -37,7 +38,7 @@ async function collect(browser:Browser,isBT:boolean){
     await next.click();
     await t.waitForFunction(([s,old])=>{const a=document.querySelector<HTMLAnchorElement>(s);return a&&a.href!==old},[selector,links[0][0]]);
    }
-  }catch(e){row.error="Board incomplete"}
+  }catch(e){row.error=process.env.VERCEL_ENV==='preview'?String(e).split('\n')[0].slice(0,170):'Board incomplete'}
  }
  await t.close();
 
@@ -72,6 +73,7 @@ export default async function handler(req:any,res:any){
  }
  try{
   const data=await pending;
+  if(process.env.VERCEL_ENV==='preview'&&!data.bt.links.length&&!data.ng.links.length)return res.status(503).json({error:[data.bt.pages,data.ng.pages]});
   if(data.bt.links.length||data.ng.links.length){
    const ttl=data.bt.links.length&&data.ng.links.length?10800:300;
    res.setHeader('Cache-Control','public, max-age=60, s-maxage='+ttl);
