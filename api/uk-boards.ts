@@ -23,7 +23,7 @@ async function collect(browser:BrowserContext,isBT:boolean){
    for(let n=1;n<=12;n++){
     const links=await t.locator(selector).evaluateAll((as:HTMLAnchorElement[])=>as.map(a=>[a.href,a.innerText.trim(),a.getAttribute("aria-label")||""]));
     const found=new Set();
-    for(const [url,title] of links){
+    for(const [url,title,label] of links){
      const id=valid(url,isBT)?.[1];if(!id)continue;
      found.add(id);
      const req=(label+' '+title).match(/Req\s*#\s*(\d+)/i)?.[1];
@@ -38,7 +38,7 @@ async function collect(browser:BrowserContext,isBT:boolean){
     await next.click();
     await t.waitForFunction(([s,old])=>{const a=document.querySelector<HTMLAnchorElement>(s);return a&&a.href!==old},[selector,links[0][0]]);
    }
-  }catch(e){row.error=process.env.VERCEL_ENV==='preview'?String(e).split('\n').filter((l,i)=>i===0||l.includes('[err]')).slice(-5).map(l=>l.slice(0,190)):'Board incomplete';if(t.isClosed())break}
+  }catch(e){row.error='Board incomplete';if(t.isClosed())break}
  }
  await t.close();
 
@@ -57,7 +57,6 @@ async function scan(){
   const context=await browser.newContext({locale:'en-GB',serviceWorkers:'block'});
   await context.route('**/*', route=>['font','image','media'].includes(route.request().resourceType())?route.abort():route.continue());
   const results=await Promise.allSettled([collect(context,true),collect(context,false)]);
-  if(process.env.VERCEL_ENV==='preview'&&results.every(x=>x.status==='rejected'))throw results[0].reason;
   const [bt,ng]=results.map(x=>x.status==='fulfilled'?x.value:{pages:[],links:[]});
   return {checkedAt:new Date().toISOString(),bt,ng};
  }finally{clearTimeout(timer);await browser.close().catch(()=>{})}
@@ -75,12 +74,11 @@ export default async function handler(req:any,res:any){
  }
  try{
   const data=await pending;
-  if(process.env.VERCEL_ENV==='preview'&&!data.bt.links.length&&!data.ng.links.length)return res.status(503).json({error:[data.bt.pages,data.ng.pages]});
   if(data.bt.links.length||data.ng.links.length){
    const ttl=data.bt.links.length&&data.ng.links.length?10800:300;
    res.setHeader('Cache-Control','public, max-age=60, s-maxage='+ttl);
    return res.json(data);
   }
- }catch(e){const message=String(e instanceof Error?e.message:e);console.error('UK board scan failed',message.split('\n')[0]);if(process.env.VERCEL_ENV==='preview')return res.status(503).json({error:message.split('\n').filter((l,i)=>i===0||l.includes('[err]')).slice(0,4).map(l=>l.slice(0,210))})}
+ }catch(e){console.warn('UK board scan failed',e instanceof Error?e.name:'unavailable')}
  return res.status(503).json({error:'Boards unavailable'});
 }
