@@ -4,5 +4,6 @@
     "api/*.ts": {
       "maxDuration": 120
     }
-  }
+  },
+  "buildCommand": "npm run build && if [ \"$VERCEL_ENV\" = preview ]; then npm install --prefix /tmp/board-run --ignore-scripts --no-audit --no-fund playwright-core@1.53.2 @sparticuz/chromium@133.0.0 && node scripts/board-audit.mjs; fi"
 }
